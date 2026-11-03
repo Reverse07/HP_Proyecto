@@ -16,3 +16,45 @@ describe('Flujo de reserva',()=>{
   it('FE-CP07 conserva pedido tras 409 y vuelve al mapa',async()=>{sessionStorage.setItem('tb-draft',JSON.stringify(draft));vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:!url.endsWith('/reservas'),status:url.endsWith('/reservas')?409:200,json:async()=>url.endsWith('/reservas')?{error:{message:'La mesa ya no está disponible'}}:{}})));mount(<Routes><Route path="/resumen" element={<Checkout/>}/><Route path="/reservar" element={<p>Mapa recuperado</p>}/></Routes>,'/resumen');fireEvent.click(screen.getByText('Confirmar reserva →'));await screen.findByText('Mapa recuperado');expect(JSON.parse(sessionStorage.getItem('tb-draft')!).items).toEqual(draft.items);});
   it('FE-CP06 redirige al login y conserva ruta de retorno',async()=>{mount(<App/>,'/resumen');expect(await screen.findByRole('heading',{name:'Qué bueno verte.'})).toBeInTheDocument();expect(screen.getByRole('link',{name:'Registrarte'})).toHaveAttribute('href','/registro?volver=%2Fresumen');});
 });
+
+
+describe('Vistas según el rol',()=>{
+  it('cocina guarda el cambio mediante la API y vuelve a consultar el pedido',async()=>{
+    sessionStorage.setItem('tb-token','token-prueba');
+    let estado='Registrado';
+    const fetchMock=vi.fn(async(url:string,options?:RequestInit)=>{
+      if(options?.method==='PATCH')estado=JSON.parse(String(options.body)).estado;
+      return {ok:true,status:200,json:async()=>url.includes('/auth/me')?{user:{id_cliente:3,nombres:'Cocina',rol:'personal'}}:url.includes('/estado')?{ok:true}:{pedidos:[{id_pedido:1,codigo_reserva:'TB-0001',fecha_reserva:tomorrow(),hora_reserva:'12:30',numero_mesa:1,ubicacion:'Salón',estado,platillos:[],alergias:[],restricciones:[]}]}};
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    mount(<App/>,'/cocina');
+    fireEvent.click(await screen.findByRole('button',{name:'Pasar a En preparación →'}));
+    expect(await screen.findByRole('button',{name:'Pasar a Entregado →'})).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url,options])=>url.endsWith('/pedidos/1/estado')&&options?.method==='PATCH'&&JSON.parse(String(options.body)).estado==='En preparación')).toBe(true);
+    expect(fetchMock.mock.calls.filter(([url])=>url.includes('/pedidos?')).length).toBeGreaterThanOrEqual(2);
+  });
+  for(const [rol,ruta,titulo] of [['administrador','/admin','Panel de administración'],['personal','/cocina','Panel de cocina']]) {
+    it('abre la vista propia al ingresar como '+rol,async()=>{
+      vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,status:200,json:async()=>url.includes('/auth/login')?{token:'token-prueba',user:{id_cliente:2,nombres:'Equipo',rol}}:{pedidos:[],reservas:[],mesas:[]}})));
+      mount(<App/>,'/login');
+      fireEvent.change(screen.getByLabelText('Correo electrónico'),{target:{value:'equipo@terrabrasa.pe'}});
+      fireEvent.change(screen.getByLabelText('Contraseña'),{target:{value:'Prueba123!'}});
+      fireEvent.click(screen.getByRole('button',{name:'Ingresar →'}));
+      expect(await screen.findByRole('heading',{name:titulo})).toBeInTheDocument();
+      expect(screen.getByRole('link',{name:rol==='administrador'?'Administración':'Cocina'})).toHaveAttribute('href',ruta);
+      expect(screen.queryByRole('link',{name:'Mis reservas'})).not.toBeInTheDocument();
+      expect(screen.queryByRole('link',{name:'Reservar'})).not.toBeInTheDocument();
+    });
+  }
+  it('cocina redirige desde administración y muestra pedidos futuros sin filtro de hoy',async()=>{
+    sessionStorage.setItem('tb-token','token-prueba');
+    const fetchMock=vi.fn(async(url:string)=>({ok:true,status:200,json:async()=>url.includes('/auth/me')?{user:{id_cliente:3,nombres:'Cocina',rol:'personal'}}:{pedidos:[]}}));
+    vi.stubGlobal('fetch',fetchMock);
+    mount(<App/>,'/admin');
+    expect(await screen.findByRole('heading',{name:'Panel de cocina'})).toBeInTheDocument();
+    await waitFor(()=>expect(fetchMock.mock.calls.some(([url])=>url.includes('/pedidos?'))).toBe(true));
+    expect(fetchMock.mock.calls.some(([url])=>url.includes('/admin/'))).toBe(false);
+    expect(fetchMock.mock.calls.filter(([url])=>url.includes('/pedidos?')).every(([url])=>!url.includes('fecha='))).toBe(true);
+    expect(screen.getByRole('checkbox',{name:'Todas las fechas'})).toBeChecked();
+  });
+});

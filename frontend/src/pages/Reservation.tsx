@@ -43,7 +43,7 @@ export function Checkout() {
 }
 export function Confirmation() {
   const {codigo}=useParams();const [r,setR]=useState<any>(null),[error,setError]=useState('');
-  useEffect(()=>{api(`/reservas/${codigo}`).then(d=>setR(d.reserva)).catch(e=>setError(e.message));},[codigo]);
+  useEffect(()=>{let active=true;const load=()=>api(`/reservas/${codigo}`).then(d=>{if(active){setR(d.reserva);setError('');}}).catch(e=>{if(active)setError(e.message);});void load();const timer=setInterval(()=>void load(),15000);window.addEventListener('focus',load);return()=>{active=false;clearInterval(timer);window.removeEventListener('focus',load);};},[codigo]);
   return <section className="confirmation"><Progress step={4}/><p className="eyebrow">NOS VEMOS JUNTO AL FUEGO</p><h1>{r?.estado_reserva==='Confirmada'?'Tu mesa te espera.':'Tu reserva, al detalle.'}</h1><Feedback error={error} loading={!r&&!error}/>{r&&<><Receipt r={r}/><div className="panel"><p>Pago: {['Pagada','Confirmada'].includes(r.estado_reserva)?'Aprobado':r.estado_reserva==='Cancelada'?'Reserva cancelada':'Pendiente'}</p><p>Correo: {r.estado_correo==='Enviado'?'Enviado a tu correo':r.estado_correo==='Error'?'No se pudo enviar. Tu pago está guardado; el administrador puede reenviarlo.':'Pendiente'}</p>{r.estado_reserva==='Pendiente de pago'&&<Link className="button" to={`/resumen?codigo=${codigo}`}>Completar pago →</Link>}</div><div className="actions"><Link className="button" to="/mis-reservas">Ver mis reservas</Link><button className="secondary" onClick={()=>window.print()}>Imprimir comprobante</button><Link to="/">Volver al inicio</Link></div></>}</section>;
 }
 export function MyReservations() {

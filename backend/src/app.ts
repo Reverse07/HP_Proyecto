@@ -34,12 +34,14 @@ const paymentLimiter = rateLimit({
   message: { error: { code: 'RATE_LIMIT', message: 'Demasiadas solicitudes de pago. Inténtalo más tarde.' } }
 });
 
-app.use('/api/auth', authLimiter, authRoutes);
+app.post(['/api/auth/login','/api/auth/register'], authLimiter);
+app.use('/api/auth', authRoutes);
 app.use('/api/disponibilidad', disponibilidadRoutes);
 app.use('/api/menu', menuRoutes);
-app.use('/api/reservas', paymentLimiter, reservasRoutes);
-app.use('/api/admin', authLimiter, adminRoutes);
-app.use('/api/pedidos', authLimiter, pedidosRoutes);
+app.post('/api/reservas/:codigo/pago', paymentLimiter);
+app.use('/api/reservas', reservasRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/pedidos', pedidosRoutes);
 
 app.get('/api/health', (_req: any, res: any) => {
   res.json({ ok: true, name: 'terra-brasa-api' });

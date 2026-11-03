@@ -50,6 +50,14 @@ Los pagos son simulados: no se realiza ningún cobro real. El envío SMTP queda 
 
 ## Configuración
 
+### Vistas y guardado de datos
+
+- Al ingresar, el administrador abre `/admin` y el personal de cocina abre `/cocina`. Cada rol tiene su navegación y sus permisos; `/panel` redirige al espacio correspondiente.
+- Cocina muestra por defecto pedidos pagados de todas las fechas. Para preparar una fecha concreta, desmarca «Todas las fechas». Se actualiza cada 15 segundos y permite actualizar manualmente.
+- La elección de mesa, platos y preferencias es un borrador del navegador hasta pulsar «Confirmar reserva». Esa confirmación guarda la reserva, el pedido y las preferencias en PostgreSQL. El pago y los botones de guardar del panel también escriben en la base de datos.
+- El detalle de la reserva muestra el estado del pedido y lo consulta cada 15 segundos, además de actualizarlo al volver a la ventana.
+- Los límites de solicitudes se aplican a los intentos de ingreso, registro y pago; las consultas de los paneles no consumen esos límites.
+
 `.env` en la raíz se carga desde backend, DB y Vite. `.env.example` documenta todas las variables. DB_PORT=5433 también configura el puerto externo de Docker, para evitar conflictos con PostgreSQL instalado en Windows. Cambia JWT_SECRET para cualquier despliegue fuera de esta laptop. Solo VITE_API_URL se expone al navegador. La zona de negocio es America/Lima.
 
 La carta inicial cubre 14 días desde la inicialización. Para otras fechas publica una carta desde Panel → Menú. Horarios configurables en backend/src/constants.ts, limitados además por la tabla horario.

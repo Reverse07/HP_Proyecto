@@ -86,3 +86,39 @@ describe('Reservas con PostgreSQL real',()=>{
     expect((await request(app).get('/api/admin/dashboard').set(auth(admin))).status).toBe(200);
   });
 });
+
+
+describe('Persistencia de administración y cocina',()=>{
+  it('las actualizaciones del panel no consumen los límites de ingreso y pago',async()=>{
+    for(let i=0;i<35;i++) {
+      expect((await request(app).get('/api/pedidos').set(auth(staff))).status).toBe(200);
+      expect((await request(app).get('/api/reservas/TB-0142').set(auth())).status).toBe(200);
+    }
+    expect((await request(app).get('/api/admin/mesas').set(auth(admin))).status).toBe(200);
+  });
+  it('guarda la mesa en PostgreSQL y devuelve sus valores al volver a consultar',async()=>{
+    const original=(await query('SELECT * FROM terra_brasa.mesa WHERE id_mesa=2')).rows[0];
+    try {
+      const changed={capacidad:5,ubicacion:'Terraza',estado:'No disponible'};
+      expect((await request(app).patch('/api/admin/mesas/2').set(auth(admin)).send(changed)).status).toBe(200);
+      expect((await query('SELECT capacidad,ubicacion,estado FROM terra_brasa.mesa WHERE id_mesa=2')).rows[0]).toEqual(changed);
+      const list=await request(app).get('/api/admin/mesas').set(auth(admin));
+      expect(list.body.mesas.find((m:any)=>m.id_mesa===2)).toMatchObject(changed);
+    } finally {
+      await query('UPDATE terra_brasa.mesa SET capacidad=$1,ubicacion=$2,estado=$3 WHERE id_mesa=2',[original.capacidad,original.ubicacion,original.estado]);
+    }
+  });
+  it('cocina encuentra reservas futuras y conserva el estado después de otra consulta',async()=>{
+    const list=await request(app).get('/api/pedidos').set(auth(staff));
+    const pedido=list.body.pedidos.find((p:any)=>p.estado==='Registrado'&&p.fecha_reserva===day());
+    expect(pedido).toBeDefined();
+    const update=await request(app).patch('/api/pedidos/'+pedido.id_pedido+'/estado').set(auth(staff)).send({estado:'En preparación'});
+    expect(update.status).toBe(200);
+    expect((await query('SELECT estado FROM terra_brasa.pedido WHERE id_pedido=$1',[pedido.id_pedido])).rows[0].estado).toBe('En preparación');
+    const reload=await request(app).get('/api/pedidos').set(auth(staff));
+    expect(reload.body.pedidos.find((p:any)=>p.id_pedido===pedido.id_pedido).estado).toBe('En preparación');
+    const detail=await request(app).get('/api/reservas/'+pedido.codigo_reserva).set(auth(admin));
+    expect(detail.body.reserva.estado_pedido).toBe('En preparación');
+    expect((await request(app).patch('/api/pedidos/'+pedido.id_pedido+'/estado').set(auth()).send({estado:'Entregado'})).status).toBe(403);
+  });
+});
