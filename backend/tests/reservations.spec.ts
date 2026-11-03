@@ -89,6 +89,29 @@ describe('Reservas con PostgreSQL real',()=>{
 
 
 describe('Persistencia de administración y cocina',()=>{
+  it('el resumen coincide con PostgreSQL para cada fecha y separa las mesas deshabilitadas',async()=>{
+    for(const fecha of [day(),day(10)]) {
+      const response=await request(app).get('/api/admin/dashboard?fecha='+fecha).set(auth(admin));
+      expect(response.status).toBe(200);
+      const data=response.body;
+      const expected=(await query(`SELECT COUNT(*)::int AS reservas,COALESCE(SUM(numero_asistentes),0)::int AS personas,COUNT(*) FILTER(WHERE estado_reserva='Pendiente de pago')::int AS pendientes FROM terra_brasa.reserva WHERE fecha_reserva=$1 AND estado_reserva<>'Cancelada'`,[fecha])).rows[0];
+      expect(data.fecha).toBe(fecha);
+      expect(data.reservas_fecha).toBe(expected.reservas);
+      expect(data.comensales_fecha).toBe(expected.personas);
+      expect(data.pendientes_fecha).toBe(expected.pendientes);
+      const pagos=(await query("SELECT COALESCE(SUM(monto),0) AS total FROM terra_brasa.pago WHERE fecha_pago::date=$1 AND estado='Aprobado'",[fecha])).rows[0];
+      expect(Number(data.ingresos_fecha)).toBe(Number(pagos.total));
+      expect(data.actividad).toHaveLength(7);
+      expect(data.actividad[6]).toEqual({fecha,cantidad:expected.reservas});
+      expect(data.mesas_ocupadas+data.mesas_libres+data.mesas_no_disponibles).toBe(data.mesas.length);
+      expect(data.mesas_no_disponibles).toBe(data.mesas.filter((m:any)=>m.estado==='No disponible').length);
+      const pedidos=(await query("SELECT p.estado,COUNT(*)::int AS cantidad FROM terra_brasa.pedido p JOIN terra_brasa.reserva r USING(id_reserva) WHERE r.fecha_reserva=$1 AND r.estado_reserva IN ('Pagada','Confirmada') GROUP BY p.estado ORDER BY p.estado",[fecha])).rows;
+      expect([...data.pedidos].sort((a:any,b:any)=>a.estado.localeCompare(b.estado))).toEqual([...pedidos].sort((a,b)=>a.estado.localeCompare(b.estado)));
+    }
+    expect((await request(app).get('/api/admin/dashboard?fecha=2026-02-31').set(auth(admin))).status).toBe(422);
+    expect((await request(app).get('/api/admin/reservas?fecha=fecha-invalida').set(auth(admin))).status).toBe(422);
+    expect((await request(app).get('/api/admin/dashboard').set(auth(staff))).status).toBe(403);
+  });
   it('las actualizaciones del panel no consumen los límites de ingreso y pago',async()=>{
     for(let i=0;i<35;i++) {
       expect((await request(app).get('/api/pedidos').set(auth(staff))).status).toBe(200);

@@ -19,6 +19,17 @@ describe('Flujo de reserva',()=>{
 
 
 describe('Vistas según el rol',()=>{
+  it('administración consulta el resumen y las reservas para la fecha elegida',async()=>{
+    sessionStorage.setItem('tb-token','token-prueba');
+    const fetchMock=vi.fn(async(url:string)=>({ok:true,status:200,json:async()=>url.includes('/auth/me')?{user:{id_cliente:2,nombres:'Admin',rol:'administrador'}}:url.includes('/dashboard')?{fecha:new URL(url).searchParams.get('fecha'),reservas_fecha:3,comensales_fecha:8,ingresos_fecha:'94.00',pendientes_fecha:1,mesas:[],actividad:[],proximas:[],pedidos:[]}:{reservas:[]}}));
+    vi.stubGlobal('fetch',fetchMock);mount(<App/>,'/admin');
+    expect(await screen.findByText('S/ 94.00')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Fecha'),{target:{value:tomorrow()}});
+    await waitFor(()=>expect(fetchMock.mock.calls.some(([url])=>url.includes('/admin/dashboard?fecha='+tomorrow()))).toBe(true));
+    expect(fetchMock.mock.calls.some(([url])=>url.includes('/admin/reservas?fecha='+tomorrow()))).toBe(true);
+    expect(await screen.findByText('S/ 94.00')).toBeInTheDocument();
+    expect(screen.getByText('Ingresos cobrados')).toBeInTheDocument();
+  });
   it('cocina guarda el cambio mediante la API y vuelve a consultar el pedido',async()=>{
     sessionStorage.setItem('tb-token','token-prueba');
     let estado='Registrado';

@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { pool, query } from '../../db/pool.js';
 import { requireAuth,requireRole,requireUserFromDb } from '../../middleware/auth.js';
-import { confirmByEmail } from '../../services/reservations.js';
+import { confirmByEmail,expireReservations } from '../../services/reservations.js';
+import { getLimaDateString } from '../../lib/date.js';
 import { isValidDate } from '../../lib/date.js';
 const router=Router();
 router.use(requireAuth,requireUserFromDb,requireRole('administrador'));
@@ -49,6 +50,7 @@ router.put('/menu/:fecha',async(req,res)=>{
   } catch(e) {await client.query('ROLLBACK');throw e;} finally {client.release();}
 });
 router.get('/reservas',async(req,res)=>{
+  if(req.query.fecha!==undefined&&!isValidDate(String(req.query.fecha)))return res.status(422).json({error:{message:'Fecha inválida'}});
   const r=await query(`SELECT r.*,m.numero_mesa,c.nombres,c.correo,p.total,(SELECT estado FROM terra_brasa.confirmacion_email e WHERE e.id_reserva=r.id_reserva ORDER BY id_confirmacion DESC LIMIT 1) AS estado_correo FROM terra_brasa.reserva r JOIN terra_brasa.mesa m USING(id_mesa) JOIN terra_brasa.cliente c USING(id_cliente) JOIN terra_brasa.pedido p USING(id_reserva) WHERE ($1::date IS NULL OR fecha_reserva=$1::date) AND ($2::text IS NULL OR estado_reserva=$2) ORDER BY fecha_reserva,hora_reserva`,[req.query.fecha||null,req.query.estado||null]);
   return res.json({reservas:r.rows});
 });
@@ -57,9 +59,26 @@ router.post('/reservas/:codigo/reenviar-correo',async(req,res)=>{
   if(!r||!['Pagada','Confirmada'].includes(r.estado_reserva)) return res.status(409).json({error:{message:'La reserva debe tener un pago aprobado'}});
   return res.json({estado:await confirmByEmail(String(req.params.codigo))});
 });
-router.get('/dashboard',async(_req,res)=>{
-  const counts=(await query(`SELECT (SELECT COUNT(*) FROM terra_brasa.reserva WHERE fecha_reserva=CURRENT_DATE AND estado_reserva<>'Cancelada')::int AS reservas_hoy,(SELECT COALESCE(SUM(monto),0) FROM terra_brasa.pago WHERE estado='Aprobado' AND fecha_pago::date=CURRENT_DATE) AS ingresos_hoy`)).rows[0];
-  const mesas=(await query(`SELECT m.*, CASE WHEN m.estado='No disponible' OR EXISTS(SELECT 1 FROM terra_brasa.reserva r WHERE r.id_mesa=m.id_mesa AND fecha_reserva=CURRENT_DATE AND estado_reserva<>'Cancelada' AND LOCALTIME>=hora_reserva AND LOCALTIME<hora_reserva+INTERVAL '2 hours') THEN 'ocupada' ELSE 'libre' END AS situacion FROM terra_brasa.mesa m ORDER BY id_mesa`)).rows;
-  return res.json({...counts,mesas_ocupadas:mesas.filter(m=>m.situacion==='ocupada').length,mesas_libres:mesas.filter(m=>m.situacion==='libre').length,mesas,pedidos:(await query('SELECT estado,COUNT(*)::int AS cantidad FROM terra_brasa.pedido GROUP BY estado')).rows,proximas:(await query("SELECT codigo_reserva,fecha_reserva,hora_reserva,numero_asistentes FROM terra_brasa.reserva WHERE fecha_reserva>=CURRENT_DATE AND estado_reserva<>'Cancelada' ORDER BY fecha_reserva,hora_reserva LIMIT 10")).rows});
+router.get('/dashboard',async(req,res)=>{
+  const fecha=req.query.fecha===undefined?getLimaDateString(new Date()):String(req.query.fecha);
+  if(!isValidDate(fecha))return res.status(422).json({error:{message:'Fecha inválida'}});
+  await expireReservations();
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const counts=(await client.query(`SELECT
+      (SELECT COUNT(*)::int FROM terra_brasa.reserva WHERE fecha_reserva=$1 AND estado_reserva<>'Cancelada') AS reservas_fecha,
+      (SELECT COALESCE(SUM(numero_asistentes),0)::int FROM terra_brasa.reserva WHERE fecha_reserva=$1 AND estado_reserva<>'Cancelada') AS comensales_fecha,
+      (SELECT COALESCE(SUM(monto),0) FROM terra_brasa.pago WHERE estado='Aprobado' AND fecha_pago::date=$1) AS ingresos_fecha,
+      (SELECT COUNT(*)::int FROM terra_brasa.reserva WHERE fecha_reserva=$1 AND estado_reserva='Pendiente de pago') AS pendientes_fecha`,[fecha])).rows[0];
+    const mesas=(await client.query(`SELECT m.*, CASE WHEN m.estado='No disponible' THEN 'no disponible'
+      WHEN EXISTS(SELECT 1 FROM terra_brasa.reserva r WHERE r.id_mesa=m.id_mesa AND fecha_reserva=CURRENT_DATE AND estado_reserva<>'Cancelada' AND LOCALTIME>=hora_reserva AND LOCALTIME<hora_reserva+INTERVAL '2 hours') THEN 'ocupada' ELSE 'libre' END AS situacion
+      FROM terra_brasa.mesa m ORDER BY numero_mesa`)).rows;
+    const pedidos=(await client.query(`SELECT p.estado,COUNT(*)::int AS cantidad FROM terra_brasa.pedido p JOIN terra_brasa.reserva r USING(id_reserva) WHERE r.fecha_reserva=$1 AND r.estado_reserva IN ('Pagada','Confirmada') GROUP BY p.estado`,[fecha])).rows;
+    const actividad=(await client.query(`SELECT d::date AS fecha,COUNT(r.id_reserva)::int AS cantidad FROM generate_series($1::date-6,$1::date,INTERVAL '1 day') d LEFT JOIN terra_brasa.reserva r ON r.fecha_reserva=d::date AND r.estado_reserva<>'Cancelada' GROUP BY d ORDER BY d`,[fecha])).rows;
+    const proximas=(await client.query(`SELECT r.codigo_reserva,r.fecha_reserva,r.hora_reserva,r.numero_asistentes,c.nombres,m.numero_mesa FROM terra_brasa.reserva r JOIN terra_brasa.cliente c USING(id_cliente) JOIN terra_brasa.mesa m USING(id_mesa) WHERE (r.fecha_reserva+r.hora_reserva)>=LOCALTIMESTAMP AND r.estado_reserva<>'Cancelada' ORDER BY fecha_reserva,hora_reserva LIMIT 5`)).rows;
+    await client.query('COMMIT');
+    return res.json({fecha,actualizado_en:new Date().toISOString(),...counts,mesas_ocupadas:mesas.filter(m=>m.situacion==='ocupada').length,mesas_libres:mesas.filter(m=>m.situacion==='libre').length,mesas_no_disponibles:mesas.filter(m=>m.situacion==='no disponible').length,mesas,pedidos,actividad,proximas});
+  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
 });
 export default router;

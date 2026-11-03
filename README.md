@@ -88,5 +88,7 @@ Las pruebas crean/recrean una base **terra_brasa_test** separada usando las cred
 - docs/SUPUESTOS.md: decisiones y alcance.
 - docs/TRAZABILIDAD.md: casos, criterios y archivos de prueba.
 - docs/REPORTE_PRUEBAS.md: última ejecución real.
+- docs/VERIFICACION_ADMIN.md: comparación de los indicadores de administración con PostgreSQL de la aplicación. Se puede repetir con `node scripts/verify-admin.mjs`.
+- docs/RECURSOS_VISUALES.md: recurso fotográfico, prompt y revisión visual de escritorio y celular.
 
 Los commits se conservan en el repositorio Git local. No hay publicación ni sincronización con GitHub.
