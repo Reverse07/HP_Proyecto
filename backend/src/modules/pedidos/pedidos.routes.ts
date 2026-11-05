@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { query } from '../../db/pool.js';
 import { requireAuth, requireRole, requireUserFromDb } from '../../middleware/auth.js';
 import type { AuthRequest } from '../../middleware/auth.js';
+import { isValidDate } from '../../lib/date.js';
 
 const router = Router();
 
@@ -11,6 +12,8 @@ const transitionSchema = z.object({
 });
 
 router.get('/', requireAuth, requireUserFromDb, requireRole('personal', 'administrador'), async (req: AuthRequest, res: any) => {
+  if(req.query.fecha!==undefined&&!isValidDate(String(req.query.fecha)))return res.status(422).json({error:{message:'Selecciona una fecha válida para los pedidos.'}});
+  if(req.query.estado&&!['Registrado','En preparación','Entregado','Completado'].includes(String(req.query.estado)))return res.status(422).json({error:{message:'Selecciona un estado de pedido válido.'}});
   const rows = await query<any>(`
     SELECT p.id_pedido, p.estado, r.codigo_reserva, r.fecha_reserva, r.hora_reserva, m.numero_mesa, m.ubicacion,
            (SELECT COALESCE(json_agg(a.nombre), '[]') FROM terra_brasa.alergia a JOIN terra_brasa.preferencia_cliente pc USING(id_preferencia) WHERE pc.id_reserva=r.id_reserva) AS alergias,
@@ -30,6 +33,7 @@ router.get('/', requireAuth, requireUserFromDb, requireRole('personal', 'adminis
 });
 
 router.patch('/:id/estado', requireAuth, requireUserFromDb, requireRole('personal', 'administrador'), async (req: AuthRequest, res: any) => {
+  if(!/^\d+$/.test(String(req.params.id))||Number(req.params.id)<1||Number(req.params.id)>2147483647)return res.status(422).json({error:{message:'El identificador del pedido no es válido.'}});
   const parsed = transitionSchema.safeParse(req.body);
   if (!parsed.success) return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'Estado inválido' } });
 

@@ -7,8 +7,10 @@ import { getLimaDateString } from '../../lib/date.js';
 import { isValidDate } from '../../lib/date.js';
 const router=Router();
 router.use(requireAuth,requireUserFromDb,requireRole('administrador'));
-const dish=z.object({nombre:z.string().trim().min(2).max(100),descripcion:z.string().max(200),precio:z.number().positive().max(999999),id_categoria:z.number().int().positive(),ingredientes:z.string().max(250).default(''),permite_coccion:z.boolean(),disponibilidad:z.boolean(),estado:z.enum(['Activo','Inactivo']).default('Activo')});
-function validate<T>(schema:z.ZodType<T>,body:unknown):T { const parsed=schema.safeParse(body); if(!parsed.success) throw Object.assign(new Error('Revisa los campos: '+parsed.error.issues.map(i=>i.path.join('.')).join(', ')),{status:422}); return parsed.data; }
+const dish=z.object({nombre:z.string().trim().min(2).max(100),descripcion:z.string().max(200).default(''),precio:z.number().positive().max(999999),id_categoria:z.number().int().positive(),ingredientes:z.string().max(250).default(''),permite_coccion:z.boolean(),disponibilidad:z.boolean(),estado:z.enum(['Activo','Inactivo']).default('Activo')});
+function validate<T>(schema:z.ZodType<T>,body:unknown):T { const parsed=schema.safeParse(body); if(!parsed.success){const labels:Record<string,string>={nombre:'nombre',descripcion:'descripción',precio:'precio',id_categoria:'categoría',ingredientes:'ingredientes',permite_coccion:'cocción',disponibilidad:'disponibilidad',capacidad:'capacidad',ubicacion:'ubicación',estado:'estado',platillos:'platillos'};throw Object.assign(new Error('Revisa los campos: '+[...new Set(parsed.error.issues.map(i=>labels[String(i.path[0])]||'datos obligatorios'))].join(', ')),{status:422,fields:parsed.error.flatten().fieldErrors});} return parsed.data; }
+router.param('id',(req,_res,next,value)=>{if(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))||Number(value)<1||Number(value)>2147483647)return next(Object.assign(new Error('El identificador del registro no es válido.'),{status:422}));next();});
+async function validateCategory(id:number){if(!(await query('SELECT 1 FROM terra_brasa.categoria WHERE id_categoria=$1',[id])).rowCount)throw Object.assign(new Error('La categoría seleccionada ya no existe. Actualiza el catálogo y vuelve a elegirla.'),{status:422,fields:{id_categoria:['Selecciona una categoría existente.']}});}
 router.get('/mesas',async(_req,res)=>res.json({mesas:(await query('SELECT * FROM terra_brasa.mesa ORDER BY id_mesa')).rows}));
 router.patch('/mesas/:id',async(req,res)=>{
   const d=validate(z.object({estado:z.enum(['Disponible','No disponible']),capacidad:z.number().int().min(1).max(30),ubicacion:z.string().min(1).max(50)}).partial().refine(d=>Object.keys(d).length>0),req.body);
@@ -18,22 +20,24 @@ router.patch('/mesas/:id',async(req,res)=>{
 router.get('/platillos',async(_req,res)=>res.json({platillos:(await query('SELECT * FROM terra_brasa.platillo ORDER BY id_platillo')).rows,categorias:(await query('SELECT * FROM terra_brasa.categoria ORDER BY id_categoria')).rows}));
 router.post('/platillos',async(req,res)=>{
   const d=validate(dish,req.body);
+  await validateCategory(d.id_categoria);
   const r=await query('INSERT INTO terra_brasa.platillo(nombre,descripcion,precio,id_categoria,ingredientes,permite_coccion,disponibilidad,estado) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[d.nombre,d.descripcion,d.precio,d.id_categoria,d.ingredientes,d.permite_coccion,d.disponibilidad,d.estado]);
   return res.status(201).json({platillo:r.rows[0]});
 });
 router.put('/platillos/:id',async(req,res)=>{
   const d=validate(dish,req.body);
+  await validateCategory(d.id_categoria);
   const r=await query('UPDATE terra_brasa.platillo SET nombre=$1,descripcion=$2,precio=$3,id_categoria=$4,ingredientes=$5,permite_coccion=$6,disponibilidad=$7,estado=$8 WHERE id_platillo=$9 RETURNING *',[d.nombre,d.descripcion,d.precio,d.id_categoria,d.ingredientes,d.permite_coccion,d.disponibilidad,d.estado,req.params.id]);
-  return res.status(r.rowCount?200:404).json({platillo:r.rows[0]});
+  return res.status(r.rowCount?200:404).json(r.rowCount?{platillo:r.rows[0]}:{error:{message:'Platillo no encontrado. Actualiza el catálogo.'}});
 });
 router.patch('/platillos/:id/disponibilidad',async(req,res)=>{
   const d=validate(z.object({disponibilidad:z.boolean()}),req.body);
   const r=await query('UPDATE terra_brasa.platillo SET disponibilidad=$1 WHERE id_platillo=$2 RETURNING *',[d.disponibilidad,req.params.id]);
-  return res.status(r.rowCount?200:404).json({platillo:r.rows[0]});
+  return res.status(r.rowCount?200:404).json(r.rowCount?{platillo:r.rows[0]}:{error:{message:'Platillo no encontrado. Actualiza el catálogo.'}});
 });
 router.delete('/platillos/:id',async(req,res)=>{
   const r=await query("UPDATE terra_brasa.platillo SET estado='Inactivo',disponibilidad=false WHERE id_platillo=$1 RETURNING id_platillo",[req.params.id]);
-  return res.status(r.rowCount?200:404).json({ok:!!r.rowCount});
+  return res.status(r.rowCount?200:404).json(r.rowCount?{ok:true}:{error:{message:'Platillo no encontrado. Actualiza el catálogo.'}});
 });
 router.put('/menu/:fecha',async(req,res)=>{
   const d=validate(z.object({platillos:z.array(z.number().int().positive()).max(100)}),req.body);
@@ -42,6 +46,9 @@ router.put('/menu/:fecha',async(req,res)=>{
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[req.params.fecha]);
+    const selected=[...new Set(d.platillos)];
+    const valid=await client.query("SELECT id_platillo FROM terra_brasa.platillo WHERE id_platillo=ANY($1::int[]) AND estado='Activo' FOR SHARE",[selected]);
+    if(valid.rowCount!==selected.length)throw Object.assign(new Error('La carta incluye platillos retirados o inexistentes. Actualiza el catálogo antes de publicar.'),{status:422});
     let id=(await client.query('SELECT id_menu FROM terra_brasa.menu_diario WHERE fecha=$1 AND id_restaurante=1 FOR UPDATE',[req.params.fecha])).rows[0]?.id_menu;
     if(!id) id=(await client.query("INSERT INTO terra_brasa.menu_diario(id_restaurante,fecha,nombre,descripcion) VALUES(1,$1,'Carta del día','Carta del restaurante') RETURNING id_menu",[req.params.fecha])).rows[0].id_menu;
     await client.query('DELETE FROM terra_brasa.menu_platillo WHERE id_menu=$1',[id]);

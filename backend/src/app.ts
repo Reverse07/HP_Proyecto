@@ -1,6 +1,5 @@
 import express from 'express';
 import 'express-async-errors';
-import type { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -11,6 +10,8 @@ import menuRoutes from './modules/menu/menu.routes.js';
 import reservasRoutes from './modules/reservas/reservas.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import pedidosRoutes from './modules/pedidos/pedidos.routes.js';
+import { query } from './db/pool.js';
+import { errorHandler } from './middleware/errors.js';
 
 const app = express();
 
@@ -43,17 +44,16 @@ app.use('/api/reservas', reservasRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/pedidos', pedidosRoutes);
 
-app.get('/api/health', (_req: any, res: any) => {
-  res.json({ ok: true, name: 'terra-brasa-api' });
+app.get('/api/health', async (_req, res) => {
+  const restaurant=await query('SELECT id_restaurante FROM terra_brasa.restaurante WHERE id_restaurante=1');
+  if(!restaurant.rowCount)return res.status(503).json({error:{code:'BASE_NO_CONFIGURADA',message:'La base de datos todavía no tiene el restaurante configurado. Revisa la inicialización del proyecto.'}});
+  res.json({ ok: true, name: 'terra-brasa-api',base_datos:'Conectada' });
 });
 
 app.use((req: any, res: any) => {
   res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Ruta no encontrada' } });
 });
 
-app.use((error: any, _req: Request, res: Response, _next: NextFunction) => {
-  const status = error.status ?? (error.code === '23505' ? 409 : 500);
-  res.status(status).json({ error: { code: status === 409 ? 'CONFLICTO' : 'ERROR', message: status === 409 ? 'El registro ya existe' : status === 400 ? 'JSON inválido' : status === 422 ? error.message : 'No se pudo completar la operación. Inténtalo nuevamente.' } });
-});
+app.use(errorHandler);
 
 export default app;

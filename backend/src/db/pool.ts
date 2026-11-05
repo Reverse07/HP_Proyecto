@@ -14,6 +14,9 @@ export const pool = new Pool({
   connectionTimeoutMillis: 5000
 });
 
+// Una conexión inactiva puede cerrarse al reiniciar Docker; el pool la reemplaza.
+pool.on('error',error=>console.error('Se cerró una conexión inactiva de PostgreSQL',{codigo:(error as NodeJS.ErrnoException).code||'CONEXION_CERRADA'}));
+
 export async function query<T extends QueryResultRow = any>(text: string, params?: any[]) {
   const result = await pool.query<T>(text, params);
   return result;

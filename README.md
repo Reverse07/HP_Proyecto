@@ -26,6 +26,8 @@ Espera a que PostgreSQL esté sano (`docker compose ps`) antes de inicializarlo.
 
 Para próximos arranques: abre Docker Desktop, ejecuta `npm.cmd run db:up` y `npm.cmd run dev`. No hace falta volver a instalar ni reiniciar datos. Detén la web/API con Ctrl+C. `docker compose stop` detiene los servicios conservando los datos; no uses `down -v` si quieres conservarlos.
 
+`npm.cmd run dev` comprueba PostgreSQL y SMTP antes de abrir la aplicación. Si Docker está abierto y los contenedores están detenidos, intenta iniciarlos conservando los datos. Si falta Docker o la configuración de la base no coincide, muestra una explicación y detiene el arranque. No borra ni reinicializa datos.
+
 ## Cuentas demo
 
 | Rol | Correo | Contraseña |
@@ -81,6 +83,9 @@ Las pruebas crean/recrean una base **terra_brasa_test** separada usando las cred
 - El puerto 5433 ya está ocupado: elige otro DB_PORT en .env, ejecuta `npm.cmd run db:up` y reinicia la API.
 - Si cambia el puerto de Vite, ajusta CORS_ORIGIN; el puerto 5173 es estricto para detectar conflictos.
 - Sin correo: revisa el contenedor mailhog y SMTP_HOST/SMTP_PORT; consulta Panel → Correos tras solucionar SMTP.
+- Mensaje «No hay conexión con la base de datos»: abre Docker Desktop y ejecuta `npm.cmd run db:up`. La API de salud devuelve HTTP 503 si PostgreSQL no responde; no informa que todo está bien solo porque Express está encendido.
+- Una caída temporal no elimina la sesión: usa «Reintentar conexión». Si el pago tarda demasiado, consulta el detalle de tu reserva antes de repetirlo.
+- Si una solicitud devuelve un código de referencia, consérvalo para localizar el fallo en la terminal del backend. Las validaciones muestran qué dato debes corregir.
 
 ## Documentación
 

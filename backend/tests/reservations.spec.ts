@@ -4,6 +4,7 @@ import app from '../src/app.js';
 import { pool,query } from '../src/db/pool.js';
 import { getLimaDateString } from '../src/lib/date.js';
 import { mailTransport } from '../src/services/email.js';
+import { publicError } from '../src/middleware/errors.js';
 let token='',admin='',staff='';
 function day(offset=1){const d=new Date(`${getLimaDateString(new Date())}T12:00:00-05:00`);d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10);}
 function payload(extra:any={}){return {fecha:day(),hora:'12:30',asistentes:2,id_mesa:1,items:[{id_platillo:1,cantidad:1,termino_coccion:'Al punto'}],alergias:[{nombre:'Frutos secos'}],restricciones:[{nombre:'Sin lactosa'}],...extra};}
@@ -13,6 +14,87 @@ beforeAll(async()=>{
   for(const [email,password,role] of [['ana.torres@correo.com','Cliente123!','client'],['admin@terrabrasa.pe','Admin123!','admin'],['cocina@terrabrasa.pe','Cocina123!','staff']]) {
     const r=await request(app).post('/api/auth/login').send({correo:email,contrasena:password});expect(r.status).toBe(200);if(role==='client')token=r.body.token;else if(role==='admin')admin=r.body.token;else staff=r.body.token;
   }
+});
+
+describe('Recuperación de servicios y validación integral',()=>{
+  it('comprueba la base de datos en salud y explica una caída sin exponer detalles internos',async()=>{
+    expect((await request(app).get('/api/health')).body.base_datos).toBe('Conectada');
+    const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+    const spy=vi.spyOn(pool,'query').mockRejectedValueOnce(Object.assign(new Error('detalle privado de conexión'),{code:'ECONNREFUSED'}));
+    try {
+      const response=await request(app).get('/api/health');
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe('BASE_NO_DISPONIBLE');
+      expect(response.body.error.message).toContain('Docker Desktop');
+      expect(response.body.error.reference).toBeTruthy();
+      expect(JSON.stringify(response.body)).not.toContain('detalle privado');
+    }finally{spy.mockRestore();log.mockRestore();}
+    expect((await request(app).get('/api/health')).status).toBe(200);
+  });
+  it('clasifica fallos de conexión, configuración y datos sin convertirlos en errores genéricos',()=>{
+    expect(publicError({errors:[{code:'ECONNREFUSED'}]}).status).toBe(503);
+    for(const code of ['57P01','53300','28P01','3D000','42P01'])expect(publicError({code}).status).toBe(503);
+    for(const code of ['23503','23514','22001','22P02'])expect(publicError({code}).status).toBe(422);
+    expect(publicError({code:'23505',constraint:'cliente_correo_key'}).message).toContain('correo');
+    expect(publicError(new Error('SQL con datos privados')).message).not.toContain('SQL');
+  });
+  it('rechaza categorías y registros inexistentes con mensajes útiles',async()=>{
+    const body={nombre:'Plato de prueba',precio:35,id_categoria:2147483647,permite_coccion:false,disponibilidad:true};
+    const invalid=await request(app).post('/api/admin/platillos').set(auth(admin)).send(body);
+    expect(invalid.status).toBe(422);expect(invalid.body.error.message).toContain('categoría');
+    expect(invalid.body.error.fields.id_categoria).toBeDefined();
+    for(const [method,path] of [['patch','/api/admin/mesas/no-valido'],['delete','/api/admin/platillos/999999999999'],['patch','/api/pedidos/abc/estado']] as const){
+      expect((await request(app)[method](path).set(auth(admin)).send({estado:'En preparación'})).status).toBe(422);
+    }
+    const missing=await request(app).put('/api/admin/platillos/2147483647').set(auth(admin)).send({...body,id_categoria:1});
+    expect(missing.status).toBe(404);expect(missing.body.error.message).toContain('Platillo no encontrado');
+  });
+  it('valida los filtros de cocina y asistentes antes de consultar PostgreSQL',async()=>{
+    for(const path of ['/api/pedidos?fecha=2026-02-31','/api/pedidos?estado=desconocido'])expect((await request(app).get(path).set(auth(staff))).status).toBe(422);
+    for(const asistentes of ['abc','2.5','0','31'])expect((await request(app).get(`/api/disponibilidad/horarios?fecha=${day()}&asistentes=${asistentes}`)).status).toBe(422);
+  });
+  it('publicar una carta inválida conserva la carta que ya estaba guardada',async()=>{
+    const fecha=day(3);
+    expect((await request(app).put('/api/admin/menu/'+fecha).set(auth(admin)).send({platillos:[2,3]})).status).toBe(200);
+    const invalid=await request(app).put('/api/admin/menu/'+fecha).set(auth(admin)).send({platillos:[2,2147483647]});
+    expect(invalid.status).toBe(422);expect(invalid.body.error.message).toContain('inexistentes');
+    const menu=await request(app).get('/api/menu?fecha='+fecha);
+    expect(menu.body.platillos.map((p:any)=>p.id).sort()).toEqual([2,3]);
+  });
+  it('recorre crear y editar plato, publicar carta, reservar, pagar y completar cocina con PostgreSQL real',async()=>{
+    const body={nombre:'Plato de verificación integral',descripcion:'Preparación de prueba',precio:56,id_categoria:1,permite_coccion:false,disponibilidad:true};
+    const created=await request(app).post('/api/admin/platillos').set(auth(admin)).send(body);
+    expect(created.status).toBe(201);const id=created.body.platillo.id_platillo;
+    expect((await request(app).put('/api/admin/platillos/'+id).set(auth(admin)).send({...body,precio:60})).status).toBe(200);
+    const fecha=day(5);
+    expect((await request(app).put('/api/admin/menu/'+fecha).set(auth(admin)).send({platillos:[id]})).status).toBe(200);
+    const menu=await request(app).get('/api/menu?fecha='+fecha);expect(menu.body.platillos[0].precio).toBe(60);
+    const reservation=await post(payload({fecha,id_mesa:2,items:[{id_platillo:id,cantidad:2}]}));
+    expect(reservation.status).toBe(201);expect(reservation.body.reserva.total).toBe(120);
+    const code=reservation.body.reserva.codigo,payment='/api/reservas/'+code+'/pago';
+    for(const vencimiento of ['12','12/xx','13/39']){
+      const invalid=await request(app).post(payment).set(auth()).send({metodo:'Tarjeta',datos:{numero:'4242424242424242',titular:'Ana Torres',vencimiento,cvv:'123'}});
+      expect(invalid.status).toBe(422);
+    }
+    expect((await request(app).post(payment).set(auth()).send({metodo:'Yape',datos:{celular:'987654321',codigo:'123456'}})).status).toBe(200);
+    const list=await request(app).get('/api/pedidos?fecha='+fecha).set(auth(staff));
+    const order=list.body.pedidos.find((p:any)=>p.codigo_reserva===code);expect(order).toBeDefined();
+    for(const estado of ['En preparación','Entregado','Completado'])expect((await request(app).patch('/api/pedidos/'+order.id_pedido+'/estado').set(auth(staff)).send({estado})).status).toBe(200);
+    const detail=await request(app).get('/api/reservas/'+code).set(auth());
+    expect(detail.body.reserva.estado_pedido).toBe('Completado');expect(detail.body.reserva.estado_reserva).toBe('Confirmada');
+    expect(Number((await query('SELECT total FROM terra_brasa.pedido WHERE id_pedido=$1',[order.id_pedido])).rows[0].total)).toBe(120);
+    const dashboard=await request(app).get('/api/admin/dashboard?fecha='+fecha).set(auth(admin));
+    expect(dashboard.body.reservas_fecha).toBe(1);expect(dashboard.body.comensales_fecha).toBe(2);
+    expect((await request(app).post('/api/reservas/'+code+'/cancelar').set(auth())).status).toBe(409);
+    expect((await request(app).delete('/api/admin/platillos/'+id).set(auth(admin))).status).toBe(200);
+    expect((await request(app).put('/api/admin/menu/'+fecha).set(auth(admin)).send({platillos:[id]})).status).toBe(422);
+  });
+  it('cancelar una reserva pendiente libera la mesa para otra reserva',async()=>{
+    const body=payload({fecha:day(6),id_mesa:2,items:[{id_platillo:2,cantidad:1}]});
+    const created=await post(body);expect(created.status).toBe(201);
+    expect((await request(app).post('/api/reservas/'+created.body.reserva.codigo+'/cancelar').set(auth())).status).toBe(200);
+    expect((await post(body)).status).toBe(201);
+  });
 });
 afterAll(async()=>{vi.restoreAllMocks();await pool.end();});
 describe('Reservas con PostgreSQL real',()=>{

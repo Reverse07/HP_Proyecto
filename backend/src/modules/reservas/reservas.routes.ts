@@ -5,7 +5,7 @@ import { pool, query } from '../../db/pool.js';
 import { requireAuth, requireRole, requireUserFromDb, type AuthRequest } from '../../middleware/auth.js';
 import { isDateAtLeastOneDayInAdvance } from '../../lib/date.js';
 import { confirmByEmail, expireReservations, getSlots, reservationDetail } from '../../services/reservations.js';
-import { gateway } from '../../services/payment.js';
+import { gateway,validateCardData,validateYapeData } from '../../services/payment.js';
 const router = Router();
 router.use(requireAuth, requireUserFromDb);
 const cooking = z.enum(['Jugoso','Al punto','Tres cuartos','Bien cocido']);
@@ -58,7 +58,8 @@ router.post('/',requireRole('cliente'),async(req:AuthRequest,res) => {
   } catch(error:any) {
     await client.query('ROLLBACK');
     const conflict = error.code==='23505';
-    return res.status(conflict ? 409 : error.status ?? 500).json({error:{code:conflict ? 'MESA_NO_DISPONIBLE':'RESERVA_INVALIDA',message:conflict ? 'La mesa ya no está disponible':error.status ? error.message : 'No se pudo crear la reserva'}});
+    if(conflict)throw Object.assign(new Error('La mesa ya no está disponible'),{status:409,publicCode:'MESA_NO_DISPONIBLE'});
+    throw error;
   } finally { client.release(); }
 });
 router.get('/mias',async(req:AuthRequest,res)=>{
@@ -75,6 +76,8 @@ router.get('/:codigo',async(req:AuthRequest,res)=>{
 router.post('/:codigo/pago',requireRole('cliente'),async(req:AuthRequest,res)=>{
   const parsed=z.object({metodo:z.enum(['Tarjeta','Yape']),datos:z.unknown()}).safeParse(req.body);
   if (!parsed.success) return res.status(422).json({error:{message:'Método de pago inválido'}});
+  const validation=parsed.data.metodo==='Tarjeta'?validateCardData(parsed.data.datos):validateYapeData(parsed.data.datos);
+  if(!validation.ok)return res.status(422).json({error:{message:validation.message}});
   await expireReservations();
   const client=await pool.connect();
   let approved=false;
@@ -93,7 +96,7 @@ router.post('/:codigo/pago',requireRole('cliente'),async(req:AuthRequest,res)=>{
     await client.query('INSERT INTO terra_brasa.pago(id_reserva,monto,metodo_pago,estado) VALUES($1,$2,$3,$4)',[r.id_reserva,total,parsed.data.metodo,approved?'Aprobado':'Rechazado']);
     if(approved) await client.query("UPDATE terra_brasa.reserva SET estado_reserva='Pagada' WHERE id_reserva=$1",[r.id_reserva]);
     await client.query('COMMIT');
-  } catch(error:any) {await client.query('ROLLBACK'); return res.status(error.status??500).json({error:{message:error.status?error.message:'No se pudo procesar el pago'}});}
+  } catch(error:any) {await client.query('ROLLBACK'); throw error;}
   finally {client.release();}
   if(!approved) return res.status(402).json({error:{message:'El pago no pudo realizarse'}});
   const estado=await confirmByEmail(String(req.params.codigo));

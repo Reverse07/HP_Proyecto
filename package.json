@@ -10,6 +10,7 @@
   "scripts": {
     "db:up": "docker compose up -d postgres mailhog",
     "db:reset": "npm --workspace db run reset",
+    "predev": "node scripts/check-services.mjs",
     "dev": "concurrently \"npm --workspace backend run dev\" \"npm --workspace frontend run dev\"",
     "lint": "npm --workspace backend run lint && npm --workspace frontend run lint",
     "build": "npm --workspace backend run build && npm --workspace frontend run build",

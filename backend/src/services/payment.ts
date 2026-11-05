@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import { getLimaDateString } from '../lib/date.js';
 
 const cardSchema = z.object({
-  numero: z.string().min(12),
-  titular: z.string().min(2),
-  vencimiento: z.string().min(4),
-  cvv: z.string().min(3).max(4)
+  numero: z.string().regex(/^[\d -]{12,23}$/),
+  titular: z.string().trim().min(2).max(100),
+  vencimiento: z.string().regex(/^(0[1-9]|1[0-2])\/\d{2}$/),
+  cvv: z.string().regex(/^\d{3,4}$/)
 });
 
 const yapeSchema = z.object({
@@ -42,14 +43,14 @@ export function validateCardData(data: unknown) {
 
   const { numero, vencimiento, cvv, titular } = parsed.data;
   const digits = numero.replace(/\s+/g, '').replace(/-/g, '');
-  if (!isLuhnValid(digits)) return { ok: false, message: 'La tarjeta no es válida' };
+  if (digits.length<12||digits.length>19||/^0+$/.test(digits)||!isLuhnValid(digits)) return { ok: false, message: 'La tarjeta no es válida' };
 
   const [monthRaw, yearRaw] = vencimiento.split('/');
   const month = Number(monthRaw);
   const year = Number(yearRaw);
-  const now = new Date();
-  const currentYear = now.getFullYear() % 100;
-  const currentMonth = now.getMonth() + 1;
+  const now = getLimaDateString(new Date());
+  const currentYear = Number(now.slice(2,4));
+  const currentMonth = Number(now.slice(5,7));
 
   if (Number.isNaN(month) || Number.isNaN(year) || month < 1 || month > 12) {
     return { ok: false, message: 'Vencimiento inválido' };

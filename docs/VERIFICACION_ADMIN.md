@@ -1,14 +1,14 @@
 # Verificación del panel de administración
 
-Ejecución: 3 de noviembre de 2026 a las 10:50 a. m. (America/Lima).
+Ejecución: 4 de noviembre de 2026 a las 7:21 p. m. (America/Lima).
 
 Se consultó la API local con la cuenta de administrador y se comparó su respuesta con PostgreSQL de la aplicación, sin crear ni modificar reservas.
 
 | Fecha | Reservas vigentes | Comensales | Pendientes | Ingresos cobrados | Filas de agenda | Mesas |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-11-02 | 0 | 0 | 0 | S/ 247.00 | 0 | 8 |
 | 2026-11-03 | 1 | 4 | 0 | S/ 0.00 | 1 | 8 |
 | 2026-11-04 | 0 | 0 | 0 | S/ 0.00 | 0 | 8 |
+| 2026-11-05 | 0 | 0 | 0 | S/ 0.00 | 0 | 8 |
 
 Resultado: todos los valores coinciden. También coinciden los códigos de reserva de la agenda, las siete fechas del gráfico y los identificadores de las mesas.
 
