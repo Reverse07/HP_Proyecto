@@ -40,29 +40,30 @@ La reserva demo TB-0142 es de Ana, mesa 7, mañana a las 20:30, S/ 94.00, Confir
 
 ## Probar el flujo
 
-1. Regístrate o ingresa como cliente; elige mañana, hora, asistentes y mesa libre.
-2. Agrega un plato; elige cocción si corresponde y registra alergias/restricciones.
-3. Revisa el resumen, confirma y paga antes de 30 minutos.
-4. Yape de prueba: celular 987654321 y código 123456. 000000 simula rechazo.
-5. Tarjeta de prueba: 4242424242424242, titular Ana Torres, 12/39, CVV 123. 4000000000000002 simula rechazo.
-6. Abre MailHog para ver el correo y Mis reservas para el detalle.
-7. Como administrador abre Panel para mesas, platillos, carta por fecha, indicadores y reenvío de correos fallidos. Como personal avanza pedidos desde Registrado hasta Completado.
+1. Elige una fecha desde mañana, la hora y los asistentes. El mapa sugiere la mesa libre que mejor se ajusta al grupo.
+2. Para reservar solo mesa, elige «Reservar solo mesa», inicia sesión y confirma sin pagar. La reserva aparece en Mis reservas y en la agenda de administración. Puedes cancelarla antes de la visita para liberar la mesa.
+3. Para adelantar un pedido, agrega dos porciones del mismo plato. Prueba asignar una cocción y una indicación distinta a cada una. Las alergias y restricciones se registran para toda la reserva.
+4. Revisa y confirma el pedido. Dentro del plazo de 30 minutos, elige Yape o tarjeta y usa «Completar con datos de prueba». Cambia el código de Yape a `000000` para demostrar un rechazo y después usa `123456` para aprobar.
+5. Abre el comprobante, descarga la cita de calendario y revisa la confirmación en MailHog. En el panel de cocina, comprueba que cada porción llegue con su propia indicación.
+6. Para demostrar la protección del horario, selecciona la misma mesa y hora en dos sesiones antes de confirmar. Una confirmación tendrá éxito y la otra volverá al mapa con su pedido guardado.
 
-Los pagos son simulados: no se realiza ningún cobro real. El envío SMTP queda en MailHog, no llega a una bandeja externa. Si SMTP falla, el pago se conserva y el administrador puede reenviar.
+Los pagos son simulados. Las confirmaciones se reciben en MailHog. Si falla el envío, la reserva permanece guardada y el administrador puede reenviar el correo desde el panel.
 
 ## Configuración
 
 ### Vistas y guardado de datos
 
 - Al ingresar, el administrador abre `/admin` y el personal de cocina abre `/cocina`. Cada rol tiene su navegación y sus permisos; `/panel` redirige al espacio correspondiente.
-- Cocina muestra por defecto pedidos pagados de todas las fechas. Para preparar una fecha concreta, desmarca «Todas las fechas». Se actualiza cada 15 segundos y permite actualizar manualmente.
-- La elección de mesa, platos y preferencias es un borrador del navegador hasta pulsar «Confirmar reserva». Esa confirmación guarda la reserva, el pedido y las preferencias en PostgreSQL. El pago y los botones de guardar del panel también escriben en la base de datos.
+- Cocina muestra por defecto pedidos de reservas pagadas o confirmadas de todas las fechas. Para preparar una fecha concreta, desmarca «Todas las fechas». Se actualiza cada 15 segundos y permite actualizar manualmente.
+- La elección de mesa, platos y preferencias es un borrador del navegador hasta confirmar. PostgreSQL guarda la reserva, sus preferencias y el pedido anticipado cuando corresponde.
 - El detalle de la reserva muestra el estado del pedido y lo consulta cada 15 segundos, además de actualizarlo al volver a la ventana.
 - Los límites de solicitudes se aplican a los intentos de ingreso, registro y pago; las consultas de los paneles no consumen esos límites.
 
 `.env` en la raíz se carga desde backend, DB y Vite. `.env.example` documenta todas las variables. DB_PORT=5433 también configura el puerto externo de Docker, para evitar conflictos con PostgreSQL instalado en Windows. Cambia JWT_SECRET para cualquier despliegue fuera de esta laptop. Solo VITE_API_URL se expone al navegador. La zona de negocio es America/Lima.
 
 La carta inicial cubre 14 días desde la inicialización. Para otras fechas publica una carta desde Panel → Menú. Horarios configurables en backend/src/constants.ts, limitados además por la tabla horario.
+
+Para actualizar una base existente, levanta PostgreSQL y ejecuta `npm.cmd run db:migrate` antes de iniciar el backend. La migración conserva los datos, libera las reservas pendientes vencidas e instala la restricción de cruces con `btree_gist`. La cuenta configurada debe poder instalar esa extensión y modificar la tabla de reservas. Si hay reservas vigentes solapadas, la actualización se revierte para que se puedan revisar esos registros.
 
 ## Validación
 

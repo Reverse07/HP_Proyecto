@@ -16,6 +16,7 @@ export async function setup() {
   const db=new Client({...config,database:'terra_brasa_test'});await db.connect();
   try {
     await db.query(await readFile(fileURLToPath(new URL('../../db/schema.sql',import.meta.url)),'utf8'));
+    await db.query(await readFile(fileURLToPath(new URL('../../db/reservas-sin-cruces.sql',import.meta.url)),'utf8'));
     await db.query(await readFile(fileURLToPath(new URL('../../db/seed.sql',import.meta.url)),'utf8'));
     for(const [email,password] of [['ana.torres@correo.com','Cliente123!'],['admin@terrabrasa.pe','Admin123!'],['cocina@terrabrasa.pe','Cocina123!']])await db.query('UPDATE terra_brasa.cliente SET contrasena=$1 WHERE correo=$2',[await bcrypt.hash(password,4),email]);
   }finally{await db.end();}

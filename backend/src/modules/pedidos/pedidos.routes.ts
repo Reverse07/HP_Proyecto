@@ -18,7 +18,7 @@ router.get('/', requireAuth, requireUserFromDb, requireRole('personal', 'adminis
     SELECT p.id_pedido, p.estado, r.codigo_reserva, r.fecha_reserva, r.hora_reserva, m.numero_mesa, m.ubicacion,
            (SELECT COALESCE(json_agg(a.nombre), '[]') FROM terra_brasa.alergia a JOIN terra_brasa.preferencia_cliente pc USING(id_preferencia) WHERE pc.id_reserva=r.id_reserva) AS alergias,
            (SELECT COALESCE(json_agg(a.nombre), '[]') FROM terra_brasa.restriccion_alimentaria a JOIN terra_brasa.preferencia_cliente pc USING(id_preferencia) WHERE pc.id_reserva=r.id_reserva) AS restricciones,
-           COALESCE(json_agg(json_build_object('nombre', plat.nombre, 'cantidad', dp.cantidad, 'termino_coccion', dp.termino_coccion)) FILTER (WHERE plat.id_platillo IS NOT NULL), '[]') AS platillos
+           COALESCE(json_agg(json_build_object('nombre', plat.nombre, 'cantidad', dp.cantidad, 'termino_coccion', dp.termino_coccion, 'observaciones', dp.observaciones) ORDER BY dp.id_detalle) FILTER (WHERE plat.id_platillo IS NOT NULL), '[]') AS platillos
     FROM terra_brasa.pedido p
     JOIN terra_brasa.reserva r ON r.id_reserva = p.id_reserva
     JOIN terra_brasa.mesa m ON m.id_mesa = r.id_mesa

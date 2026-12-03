@@ -124,10 +124,67 @@ describe('Reservas con PostgreSQL real',()=>{
     const responses=await Promise.all([post(payload({id_mesa:3,hora:'18:30'})),post(payload({id_mesa:3,hora:'18:30'}))]);expect(responses.map(r=>r.status).sort()).toEqual([201,409]);expect(responses.find(r=>r.status===409)!.body.error.message).toBe('La mesa ya no está disponible');
     const count=await query("SELECT COUNT(*)::int AS n FROM terra_brasa.reserva WHERE id_mesa=3 AND hora_reserva='18:30' AND fecha_reserva=$1",[day()]);expect(count.rows[0].n).toBe(1);
   });
-  it('CP08 exige un plato disponible y valida cocción',async()=>{
-    const r=await post(payload({items:[]}));expect(r.status).toBe(422);expect(r.body.error.message).toBe('Para reservar debes pedir al menos un plato');
+  it('CP08 permite solo mesa sin pago y libera el horario al cancelar',async()=>{
+    const fecha=day(7);
+    const body=payload({fecha,id_mesa:1,items:[]});
+    const created=await post(body);
+    expect(created.status).toBe(201);
+    expect(created.body.reserva).toMatchObject({estado:'Confirmada',total:0});
+    expect(created.body.correo.estado).toBe('Enviado');
+    const {id,codigo}=created.body.reserva;
+    const url='/api/reservas/'+codigo;
+    const detail=await request(app).get(url).set(auth());
+    expect(detail.body.reserva).toMatchObject({items:[],id_pedido:null,metodo_pago:null});
+    expect(detail.body.reserva.alergias[0].nombre).toBe('Frutos secos');
+    const record=await query('SELECT (SELECT COUNT(*)::int FROM terra_brasa.pago WHERE id_reserva=$1) AS pagos, (SELECT COUNT(*)::int FROM terra_brasa.pedido WHERE id_reserva=$1) AS pedidos',[id]);
+    expect(record.rows[0]).toEqual({pagos:0,pedidos:0});
+    const mine=await request(app).get('/api/reservas/mias').set(auth());
+    expect(mine.body.reservas).toContainEqual(expect.objectContaining({codigo_reserva:codigo,puede_cancelar:true}));
+    const agenda=await request(app).get('/api/admin/reservas?fecha='+fecha).set(auth(admin));
+    expect(agenda.body.reservas).toContainEqual(expect.objectContaining({codigo_reserva:codigo,id_pedido:null}));
+    expect((await request(app).post(url+'/pago').set(auth()).send({metodo:'Yape',datos:{celular:'987654321',codigo:'123456'}})).status).toBe(409);
+    expect((await post(body)).status).toBe(409);
+    expect((await request(app).post(url+'/cancelar').set(auth())).status).toBe(200);
+    expect((await post({...body,items:undefined})).status).toBe(201);
+  });
+  it('CP08 valida disponibilidad, cocción individual y cantidad acumulada',async()=>{
+    const body=payload({fecha:day(8)});
     expect((await post(payload({items:[{id_platillo:12,cantidad:1}]}))).status).toBe(422);
     expect((await post(payload({items:[{id_platillo:3,cantidad:1,termino_coccion:'Jugoso'}]}))).status).toBe(422);
+    const porciones=[{id_platillo:1,cantidad:1,termino_coccion:'Jugoso',observaciones:'Salsa aparte'},
+      {id_platillo:1,cantidad:1,termino_coccion:'Bien cocido',observaciones:'Sin cebolla'}];
+    expect((await post({...body,items:Array.from({length:21},()=>porciones[0])})).status).toBe(422);
+    expect((await post({...body,items:[{...porciones[0],observaciones:'x'.repeat(201)}]})).status).toBe(422);
+    const created=await post({...body,items:porciones});
+    expect(created.status).toBe(201);
+    expect(created.body.reserva.total).toBe(96);
+    const code=created.body.reserva.codigo;
+    const detail=await request(app).get('/api/reservas/'+code).set(auth());
+    expect(detail.body.reserva.items).toMatchObject(porciones);
+    expect((await request(app).post('/api/reservas/'+code+'/pago').set(auth()).send({metodo:'Yape',datos:{celular:'987654321',codigo:'123456'}})).status).toBe(200);
+    const kitchen=await request(app).get('/api/pedidos?fecha='+body.fecha).set(auth(staff));
+    expect(kitchen.body.pedidos.find((pedido:any)=>pedido.codigo_reserva===code).platillos).toMatchObject([
+      {cantidad:1,termino_coccion:'Jugoso',observaciones:'Salsa aparte'},
+      {cantidad:1,termino_coccion:'Bien cocido',observaciones:'Sin cebolla'}
+    ]);
+  });
+  it('bloquea rangos que se cruzan y permite turnos consecutivos',async()=>{
+    const fecha=day(9);
+    const insert=(hora:string,codigo:string)=>query(`INSERT INTO terra_brasa.reserva
+      (id_cliente,id_mesa,id_restaurante,fecha_reserva,hora_reserva,numero_asistentes,codigo_reserva,estado_reserva)
+      VALUES (1,1,1,$1,$2,2,$3,'Confirmada')`,[fecha,hora,codigo]);
+    const before=await request(app).get(`/api/disponibilidad/horarios?fecha=${fecha}&asistentes=2`);
+    await insert('13:00','TB-CRUCE');
+    await expect(insert('14:00','TB-BLOQUEADA')).rejects.toMatchObject({code:'23P01'});
+    const after=await request(app).get(`/api/disponibilidad/horarios?fecha=${fecha}&asistentes=2`);
+    for(const hora of ['12:30','14:30']) {
+      const map=await request(app).get(`/api/disponibilidad/mesas?fecha=${fecha}&hora=${hora}&asistentes=2`);
+      expect(map.body.mesas.find((m:any)=>m.id===1)).toMatchObject({estado:'ocupada',apta:false});
+      expect(after.body.slots.find((s:any)=>s.hora===hora).mesas_libres).toBe(before.body.slots.find((s:any)=>s.hora===hora).mesas_libres-1);
+      expect((await post(payload({fecha,hora,items:[]}))).status).toBe(409);
+    }
+    await query("UPDATE terra_brasa.reserva SET estado_reserva='Cancelada' WHERE codigo_reserva='TB-CRUCE'");
+    for(const hora of ['12:30','14:30']) expect((await post(payload({fecha,hora}))).status).toBe(201);
   });
   it('CP09 detalle incluye mesa, pedido y preferencias',async()=>{
     const r=await request(app).get('/api/reservas/TB-0142').set(auth());expect(r.status).toBe(200);expect(r.body.reserva.numero_mesa).toBe(7);expect(r.body.reserva.items).toHaveLength(2);expect(Number(r.body.reserva.total)).toBe(94);expect(Number.isFinite(Date.parse(r.body.reserva.creado_iso))).toBe(true);

@@ -14,7 +14,7 @@ Base: `http://localhost:4000/api`. JSON. Autenticación: `Authorization: Bearer 
 | POST | /reservas | Cliente; cuerpo de ejemplo debajo |
 | GET | /reservas/mias | Sesión; historial propio |
 | GET | /reservas/:codigo | Dueño, administrador o personal; detalle y pedido |
-| POST | /reservas/:codigo/cancelar | Dueño o administrador; solo pendiente |
+| POST | /reservas/:codigo/cancelar | Dueño o administrador. Admite reservas pendientes de pago y reservas de solo mesa antes de la visita. |
 | POST | /reservas/:codigo/pago | Cliente dueño; metodo y datos |
 | GET | /admin/dashboard | Administrador; indicadores, salón, próximos y pedidos |
 | GET | /admin/reservas?fecha=&estado= | Administrador; filtros opcionales |
@@ -23,15 +23,17 @@ Base: `http://localhost:4000/api`. JSON. Autenticación: `Authorization: Bearer 
 | PUT/DELETE | /admin/platillos/:id | Administrador; edición completa / baja lógica |
 | PATCH | /admin/platillos/:id/disponibilidad | Administrador; disponibilidad boolean |
 | PUT | /admin/menu/:fecha | Administrador; {platillos:[ids]} reemplaza carta del día |
-| POST | /admin/reservas/:codigo/reenviar-correo | Administrador; requiere pago aprobado |
+| POST | /admin/reservas/:codigo/reenviar-correo | Administrador. Admite reservas pagadas o confirmadas. |
 | GET | /pedidos?fecha=&estado= | Personal/admin; cocina, alergias y restricciones |
 | PATCH | /pedidos/:id/estado | Personal/admin; {estado}; solo siguiente estado |
 
-Crear reserva (fecha posterior a hoy en Lima):
+Para crear una reserva, usa una fecha futura en Lima. Cada entrada puede indicar su propia cocción y observación. Los identificadores pueden repetirse hasta sumar 20 porciones por plato.
 
 ```json
-{"fecha":"2026-11-04","hora":"20:30","asistentes":4,"id_mesa":3,"items":[{"id_platillo":1,"cantidad":1,"termino_coccion":"Al punto"}],"alergias":[{"nombre":"Frutos secos"}],"restricciones":[],"sin_restricciones":false}
+{"fecha":"2030-06-18","hora":"20:30","asistentes":4,"id_mesa":3,"items":[{"id_platillo":1,"cantidad":1,"termino_coccion":"Al punto","observaciones":"Salsa aparte"},{"id_platillo":1,"cantidad":1,"termino_coccion":"Bien cocido"}],"alergias":[{"nombre":"Frutos secos"}],"restricciones":[],"sin_restricciones":false}
 ```
+
+Si se omite `items` o se envía `[]`, la reserva se confirma con total cero y sin crear un pedido. Con un total mayor que cero queda pendiente de pago. El detalle devuelve `vence_pago_iso` para el contador. Un cruce de horarios de la misma mesa devuelve `409` con código `MESA_NO_DISPONIBLE`.
 
 Pago Yape: `{"metodo":"Yape","datos":{"celular":"987654321","codigo":"123456"}}`. Código 000000 rechaza.
 

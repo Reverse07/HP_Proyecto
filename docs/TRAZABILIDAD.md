@@ -11,7 +11,7 @@ Los escenarios se ejecutan en `backend/tests/reservations.spec.ts` contra Postgr
 | HU04 | CA05 / GH05: faltan fecha/hora/asistentes, al enviar responde error por campo | CP05 | Backend |
 | HU01–02, HU04 | CA06 / GH06: sin sesión, al reservar pide login y conserva retorno | CP06 / FE-CP06 | Backend y frontend |
 | HU04 | CA07 / GH07: dos solicitudes simultáneas, solo una crea; segunda conserva pedido | CP07 / FE-CP07 | Backend y frontend |
-| HU05–06 | CA08: sin platos o plato no disponible, rechaza | CP08 / FE-CP08 | Backend y frontend |
+| HU05–06 | CA08: reserva solo mesa confirmada sin pago. Pedido anticipado con preferencias por porción y validación de disponibilidad | CP08 / FE-CP08 | Backend y frontend |
 | HU04 | CA09: dado reserva, al consultar retorna todos los datos y pedido | CP09 | Backend |
 | HU09 | Rechazo tarjeta/Yape, aprobación SMTP y doble pago simultáneo | EX-PAGO | Backend |
 | HU10 | Fallo SMTP conserva pago, administrador reenvía | EX-CORREO | Backend con fallo inyectado y reenvío SMTP real |

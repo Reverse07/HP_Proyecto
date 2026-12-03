@@ -58,12 +58,10 @@ router.put('/menu/:fecha',async(req,res)=>{
 });
 router.get('/reservas',async(req,res)=>{
   if(req.query.fecha!==undefined&&!isValidDate(String(req.query.fecha)))return res.status(422).json({error:{message:'Fecha inválida'}});
-  const r=await query(`SELECT r.*,m.numero_mesa,c.nombres,c.correo,p.total,(SELECT estado FROM terra_brasa.confirmacion_email e WHERE e.id_reserva=r.id_reserva ORDER BY id_confirmacion DESC LIMIT 1) AS estado_correo FROM terra_brasa.reserva r JOIN terra_brasa.mesa m USING(id_mesa) JOIN terra_brasa.cliente c USING(id_cliente) JOIN terra_brasa.pedido p USING(id_reserva) WHERE ($1::date IS NULL OR fecha_reserva=$1::date) AND ($2::text IS NULL OR estado_reserva=$2) ORDER BY fecha_reserva,hora_reserva`,[req.query.fecha||null,req.query.estado||null]);
+  const r=await query(`SELECT r.*,m.numero_mesa,c.nombres,c.correo,COALESCE(p.total,0) AS total,p.id_pedido,(SELECT estado FROM terra_brasa.confirmacion_email e WHERE e.id_reserva=r.id_reserva ORDER BY id_confirmacion DESC LIMIT 1) AS estado_correo FROM terra_brasa.reserva r JOIN terra_brasa.mesa m USING(id_mesa) JOIN terra_brasa.cliente c USING(id_cliente) LEFT JOIN terra_brasa.pedido p USING(id_reserva) WHERE ($1::date IS NULL OR fecha_reserva=$1::date) AND ($2::text IS NULL OR estado_reserva=$2) ORDER BY fecha_reserva,hora_reserva`,[req.query.fecha||null,req.query.estado||null]);
   return res.json({reservas:r.rows});
 });
 router.post('/reservas/:codigo/reenviar-correo',async(req,res)=>{
-  const r=(await query('SELECT estado_reserva FROM terra_brasa.reserva WHERE codigo_reserva=$1',[req.params.codigo])).rows[0];
-  if(!r||!['Pagada','Confirmada'].includes(r.estado_reserva)) return res.status(409).json({error:{message:'La reserva debe tener un pago aprobado'}});
   return res.json({estado:await confirmByEmail(String(req.params.codigo))});
 });
 router.get('/dashboard',async(req,res)=>{
